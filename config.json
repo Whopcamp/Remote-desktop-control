@@ -4,7 +4,7 @@
     "anyDesk": true
   },
   "password": "",
-  "liteManagerInstallMode": "gui",
+  "liteManagerInstallMode": "silent",
   "liteManagerUrl": "https://www.litemanager.com/soft/litemanager_5.zip",
   "keepAlive": {
     "pollSeconds": 20,
