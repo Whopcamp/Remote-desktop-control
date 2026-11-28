@@ -45,6 +45,7 @@ jobs:
           name: rd-logs
           path: |
             logs/**
-            artifacts/**
             credentials.json
+            artifacts/*.txt
+            artifacts/screenshots/**
           if-no-files-found: ignore

@@ -28,15 +28,24 @@ if (-not $exe) {
 if (-not $exe) { throw 'AnyDesk.exe not found after install' }
 Write-Log "AnyDesk: $exe" 'OK'
 
-# ---- wait for a real ID (bounded) ----
+# ---- ensure service + a running instance so the ID gets assigned ----
+try { & $exe --install 2>$null | Out-Null } catch { Write-Log "AnyDesk --install: $($_.Exception.Message)" 'WARN' }
+try { Start-Process -FilePath $exe -WindowStyle Hidden } catch {}
+$svc = Get-Service -Name 'AnyDesk' -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -ne 'Running') { try { Start-Service AnyDesk } catch {} }
+
+# ---- wait for a real ID (bounded, up to ~120s) ----
 $id = $null
-for ($i = 0; $i -lt 30; $i++) {
-    try {
-        $out = & $exe --get-id 2>$null
-        $match = [regex]::Match("$out", '\d{7,10}')
-        if ($match.Success -and $match.Value -ne '0') { $id = $match.Value; break }
+for ($i = 0; $i -lt 60; $i++) {
+    $out = ''
+    try { $out = (& $exe --get-id 2>$null | Out-String) } catch {}
+    $m = [regex]::Match($out, '(?<!\d)(\d{7,10})(?!\d)')
+    if ($m.Success -and $m.Value -ne '0') { $id = $m.Value; break }
+    if ($i -eq 25) {
+        try { $out = (& $exe --get-id --service 2>$null | Out-String) } catch { $out = '' }
+        $m = [regex]::Match($out, '(?<!\d)(\d{7,10})(?!\d)')
+        if ($m.Success -and $m.Value -ne '0') { $id = $m.Value; break }
     }
-    catch { }
     Start-Sleep -Seconds 2
 }
 if (-not $id) { throw 'AnyDesk did not return a valid ID' }

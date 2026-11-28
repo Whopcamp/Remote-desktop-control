@@ -78,55 +78,73 @@ if (-not $installDir) {
 if (-not $installDir) { throw 'LiteManager install directory not found' }
 Write-Log "Install dir: $installDir" 'OK'
 
-# ---- 6. start server ----
+# ---- 6. start server (exe + service by fuzzy name) ----
 $rom = Get-ChildItem -Path $installDir -Recurse -Filter 'ROMServer.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($rom) {
-    try { Start-Process -FilePath $rom.FullName -ArgumentList '/start' -WindowStyle Hidden | Out-Null }
+    try { Start-Process -FilePath $rom.FullName -WindowStyle Hidden | Out-Null }
     catch { Write-Log "ROMServer start: $($_.Exception.Message)" 'WARN' }
 }
-$svc = Get-Service -Name 'ROMServer*' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($svc) { try { if ($svc.Status -ne 'Running') { Start-Service $svc.Name } } catch {} }
+try {
+    Get-Service -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like '*ROMServer*' -or $_.Name -like '*LiteManager*' -or $_.DisplayName -like '*LiteManager*' } |
+        ForEach-Object { if ($_.Status -ne 'Running') { try { Start-Service $_.Name } catch {} } }
+}
+catch {}
 
-# ---- 7. retrieve ID: registry -> ini -> file written by GUI ----
-function Get-LiteManagerId {
-    $keys = @(
-        'HKLM:\SOFTWARE\WOW6432Node\LiteManager\Server',
-        'HKLM:\SOFTWARE\LiteManager\Server',
-        'HKLM:\SOFTWARE\WOW6432Node\LiteManager',
-        'HKLM:\SOFTWARE\LiteManager'
-    )
-    foreach ($k in $keys) {
-        if (Test-Path $k) {
-            $p = Get-ItemProperty $k -ErrorAction SilentlyContinue
-            foreach ($name in 'ID', 'NodeID', 'ServerID', 'ServerId', 'Id') {
-                if ($p.PSObject.Properties.Name -contains $name -and $p.$name) {
-                    $v = "$($p.$name)".Trim()
-                    if ($v -match '^\d{6,}$') { return $v }
-                }
+# ---- 7. discover ID: registry (recursive) -> files -> GUI ----
+function Find-IdInRegistry {
+    $roots = @('HKLM:\SOFTWARE\WOW6432Node\LiteManager', 'HKLM:\SOFTWARE\LiteManager', 'HKCU:\Software\LiteManager')
+    foreach ($root in $roots) {
+        if (-not (Test-Path $root)) { continue }
+        $keys = @(Get-Item $root) + @(Get-ChildItem $root -Recurse -ErrorAction SilentlyContinue)
+        foreach ($k in $keys) {
+            $p = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+            if (-not $p) { continue }
+            foreach ($prop in $p.PSObject.Properties) {
+                if ($prop.Name -like 'PS*') { continue }
+                if ("$($prop.Value)" -match '^\d{6,10}$') { return $Matches[0] }
             }
         }
     }
-    $ini = Get-ChildItem -Path $installDir -Recurse -Include '*.ini', '*.cfg' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match 'server|rom' } | Select-Object -First 1
-    if ($ini) {
-        foreach ($line in Get-Content $ini.FullName) {
-            if ($line -match '^\s*(id|nodeid|serverid)\s*=\s*(\d{6,})\s*$') { return $Matches[2] }
+    return $null
+}
+
+function Find-IdInFiles {
+    $dirs = @($installDir, "$env:ProgramData\LiteManager", "$env:LOCALAPPDATA\LiteManager")
+    foreach ($d in $dirs) {
+        if (-not (Test-Path $d)) { continue }
+        $files = Get-ChildItem $d -Recurse -File -Include '*.ini', '*.cfg', '*.xml', '*.dat', '*.txt', '*.json' -ErrorAction SilentlyContinue
+        foreach ($f in $files) {
+            try {
+                $c = Get-Content $f.FullName -Raw -ErrorAction Stop
+                $m = [regex]::Match($c, '(?<![0-9])\d{6,10}(?![0-9])')
+                if ($m.Success) { return $m.Value }
+            }
+            catch {}
         }
-    }
-    $guiId = Join-Path $WorkDir 'lm_id.txt'
-    if (Test-Path $guiId) {
-        $v = (Get-Content $guiId -Raw).Trim()
-        if ($v -match '\d{6,}') { return ([regex]::Match($v, '\d{6,}').Value) }
     }
     return $null
 }
 
 $id = $null
-for ($i = 0; $i -lt 20; $i++) {
-    $id = Get-LiteManagerId
-    if ($id) { break }
-    Start-Sleep -Seconds 3
+for ($i = 0; $i -lt 20 -and -not $id; $i++) {
+    $id = Find-IdInRegistry
+    if (-not $id) { $id = Find-IdInFiles }
+    if (-not $id) { Start-Sleep -Seconds 3 }
 }
-if (-not $id) { throw 'Could not resolve LiteManager ID from registry/ini/GUI' }
+
+if (-not $id) {
+    Write-Log 'No ID via registry/files, running GUI copy fallback' 'WARN'
+    $args = @("$PSScriptRoot/gui_setup.py", 'litemanager', '--password', $Password,
+        '--out', (Join-Path $WorkDir 'lm_id.txt'), '--shots', (Join-Path $WorkDir 'screenshots'))
+    python @args
+    $guiFile = Join-Path $WorkDir 'lm_id.txt'
+    if (Test-Path $guiFile) {
+        $m = [regex]::Match((Get-Content $guiFile -Raw), '\d{6,10}')
+        if ($m.Success) { $id = $m.Value }
+    }
+}
+
+if (-not $id) { throw 'Could not resolve LiteManager ID from registry/files/GUI' }
 Write-Log "LiteManager ID: $id" 'OK'
 return $id

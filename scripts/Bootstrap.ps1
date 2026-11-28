@@ -78,13 +78,17 @@ function Main {
 
     if ($env:GITHUB_STEP_SUMMARY) {
         $lines = @('## Remote Desktop ready', '', '| Tool | ID |', '| --- | --- |')
-        if ($result.tools.ContainsKey('liteManager')) { $lines += "| LiteManager | $($result.tools.liteManager.id) |" }
-        if ($result.tools.ContainsKey('anyDesk')) { $lines += "| AnyDesk | $($result.tools.anyDesk.id) |" }
+        if ($result.tools.ContainsKey('liteManager') -and $result.tools.liteManager.ContainsKey('id')) {
+            $lines += "| LiteManager | $($result.tools.liteManager.id) |"
+        }
+        if ($result.tools.ContainsKey('anyDesk') -and $result.tools.anyDesk.ContainsKey('id')) {
+            $lines += "| AnyDesk | $($result.tools.anyDesk.id) |"
+        }
         $lines += '', "Password: ``$Password``"
         $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
     }
 
-    $anyOk = ($result.tools.Values | Where-Object { $_.ok }).Count -gt 0
+    $anyOk = ($result.tools.Values | Where-Object { $_.ContainsKey('ok') -and $_.ok }).Count -gt 0
     if (-not $anyOk) { throw 'No remote tool came up. See logs.' }
     Write-Log 'Bootstrap complete.' 'OK'
 }
