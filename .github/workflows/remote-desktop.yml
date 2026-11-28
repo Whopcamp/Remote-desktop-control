@@ -1,0 +1,50 @@
+name: Remote Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Keep-alive minutes (1-330)"
+        required: false
+        default: "330"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rd:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      RD_PASSWORD: ${{ secrets.RD_PASSWORD }}
+      RD_MAX_MINUTES: ${{ inputs.duration }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Bootstrap
+        shell: pwsh
+        run: ./scripts/Bootstrap.ps1
+
+      - name: Show credentials
+        shell: cmd
+        run: cmd /c show.bat
+
+      - name: Keep alive
+        shell: pwsh
+        run: ./scripts/Keep-Alive.ps1
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rd-logs
+          path: |
+            logs/**
+            artifacts/**
+            credentials.json
+          if-no-files-found: ignore

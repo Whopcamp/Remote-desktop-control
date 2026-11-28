@@ -1,25 +1,24 @@
-# Python-specific ignores
+# Never commit runtime secrets or artifacts
+credentials.json
+logs/
+artifacts/
+screenshots/
+*.log
+
+# Downloaded payloads
+*.zip
+*.msi
+*.exe
+!VMQuickConfig.exe
+
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
 .venv/
 venv/
 ENV/
 
-# Temporary downloads and executables
-*.zip
-*.msi
-*.exe
-!VMQuickConfig.exe  # If you want to keep any specific binary in the repo (usually not recommended)
-
-# Log files and run status logs
-*.log
-*.txt
-!README.md          # Ensure README is not ignored
-
-# OS-specific files
+# OS
 Thumbs.db
-ehthumbs.db
 Desktop.ini
-$RECYCLE.BIN/
 .DS_Store

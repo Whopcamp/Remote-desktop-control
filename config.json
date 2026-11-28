@@ -1,0 +1,16 @@
+{
+  "tools": {
+    "liteManager": true,
+    "anyDesk": true
+  },
+  "password": "",
+  "liteManagerUrl": "https://www.litemanager.com/soft/litemanager_5.zip",
+  "keepAlive": {
+    "pollSeconds": 20,
+    "maxRuntimeMinutes": 330,
+    "cpuLogThreshold": 65,
+    "killProcesses": ["CTFarm.exe"]
+  },
+  "artifactsDir": "artifacts",
+  "logPath": "logs/setup.log"
+}
