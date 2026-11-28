@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Open LiteManager Server -> Security, set the single-password auth password.
+"""Set LiteManager's single-password auth via the server settings UI.
 
-The tray menu opens with ROMServer /config. Down+Enter selects "Security",
-which opens the dialog with Password / Confirm password + Change password.
-We click Change password, fill both fields, and OK.
+Small "LiteManager Server" window -> "Settings for server" dropdown -> Security
+-> Change password -> fill Password + Confirm -> OK.
+
+Menu timing is flaky, so navigation retries both mouse and keyboard.
 """
 import argparse
 import os
@@ -65,11 +66,15 @@ def shot(path):
         log(f"shot fail {exc}")
 
 
+def click_scaled(x, y):
+    w, h = pyautogui.size()
+    pyautogui.click(int(x * w / 1024), int(y * h / 768), duration=0.2)
+
+
 def find_title(keyword):
     for w in wins():
         try:
-            t = (w.window_text() or "").lower()
-            if keyword in t:
+            if keyword in (w.window_text() or "").lower():
                 return w
         except Exception:
             continue
@@ -87,7 +92,7 @@ def find_named(win, keys):
     return None
 
 
-def edits(win):
+def edit_list(win):
     out = []
     for c in win.descendants():
         try:
@@ -100,13 +105,26 @@ def edits(win):
     return out
 
 
-def type_into(ctrl, text):
-    try:
-        ctrl.set_focus()
-        ctrl.type_keys(text, with_spaces=True)
-        return True
-    except Exception:
-        return False
+def open_security(shots):
+    for attempt in range(5):
+        log(f"nav attempt {attempt + 1}")
+        pyautogui.press("escape")
+        time.sleep(0.5)
+        click_scaled(430, 371)   # Settings for server
+        time.sleep(1.0)
+        click_scaled(430, 399)   # Security
+        time.sleep(2.0)
+        dlg = find_title("security")
+        if dlg:
+            return dlg
+        pyautogui.press("down")
+        pyautogui.press("enter")
+        time.sleep(2.0)
+        dlg = find_title("security")
+        if dlg:
+            return dlg
+        shot(os.path.join(shots, f"lm_nav_{attempt}.png"))
+    return None
 
 
 def main():
@@ -120,20 +138,10 @@ def main():
     os.makedirs(shots, exist_ok=True)
 
     subprocess.Popen([a.exe, "/config"])
-    time.sleep(5)
+    time.sleep(6)
     shot(os.path.join(shots, "lm_menu.png"))
 
-    # menu -> Security (2nd item): down + enter
-    pyautogui.press("down")
-    time.sleep(0.4)
-    pyautogui.press("enter")
-    time.sleep(3)
-
-    dlg = find_title("security")
-    if dlg is None:
-        pyautogui.press("enter")
-        time.sleep(3)
-        dlg = find_title("security")
+    dlg = open_security(shots)
     if dlg is None:
         log("security dialog not found")
         shot(os.path.join(shots, "lm_sec_missing.png"))
@@ -143,7 +151,6 @@ def main():
     dump(dlg, a.out)
     shot(os.path.join(shots, "lm_sec_dlg.png"))
 
-    # enable/launch password change
     btn = find_named(dlg, ["change password", "change"])
     if btn:
         try:
@@ -154,34 +161,36 @@ def main():
         except Exception as exc:  # noqa: BLE001
             log(f"change fail: {exc}")
 
-    # a small modal may open; otherwise fields are on the Security dialog
     target = dlg
     modal = find_title("password")
     if modal is not None and modal != dlg:
         target = modal
         dump(target, a.out.replace(".txt", "_pwdlg.txt"))
-        shot(os.path.join(shots, "lm_sec_pwdlg.png"))
+        shot(os.path.join(shots, "lm_pwdlg.png"))
 
-    fields = edits(target)
+    fields = edit_list(target)
     if len(fields) < 2 and target is not dlg:
-        fields = edits(dlg)
+        fields = edit_list(dlg)
         target = dlg
-    log(f"edit fields: {len(fields)}")
+    log(f"fields: {len(fields)}")
     filled = 0
     for f in fields[:2]:
-        if type_into(f, a.password):
+        try:
+            f.set_focus()
+            f.type_keys(a.password, with_spaces=True)
             filled += 1
             time.sleep(0.2)
+        except Exception:
+            continue
     log(f"filled {filled}")
     shot(os.path.join(shots, "lm_sec_filled.png"))
 
-    # OK on the active dialog, then OK on Security if still open
-    for lab in ["OK", "Apply", "&OK"]:
+    for lab in ["OK", "&OK", "Apply"]:
         try:
             b = target.child_window(title=lab, control_type="Button")
             if b.exists(timeout=0.4):
                 b.click_input()
-                log(f"{target.window_text()!r} -> {lab}")
+                log(f"clicked {lab} on {target.window_text()!r}")
                 time.sleep(1)
                 break
         except Exception:
@@ -193,7 +202,7 @@ def main():
             b = dlg2.child_window(title="OK", control_type="Button")
             if b.exists(timeout=0.5):
                 b.click_input()
-                log("security -> OK")
+                log("security OK")
         except Exception:
             pass
 
