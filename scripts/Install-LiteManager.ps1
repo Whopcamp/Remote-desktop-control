@@ -148,4 +148,15 @@ if (-not $id) {
 if (-not $id) { throw 'Could not resolve LiteManager ID from registry/files/GUI' }
 Write-Log "LiteManager ID: $id" 'OK'
 Set-Content -Path (Join-Path $WorkDir 'litemanager.id') -Value $id -NoNewline
+
+# ---- 8. dump settings + best-effort password set via settings UI ----
+try { reg export 'HKLM\SOFTWARE\WOW6432Node\LiteManager' (Join-Path $WorkDir 'lm_registry.txt') /y 2>$null | Out-Null } catch {}
+try { reg export 'HKLM\SOFTWARE\LiteManager' (Join-Path $WorkDir 'lm_registry64.txt') /y 2>$null | Out-Null } catch {}
+$cfgExe = Get-ChildItem -Path $installDir -Recurse -Filter 'ROMFUSClient.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($cfgExe) {
+    python "$PSScriptRoot/lm_setpass.py" --exe "$($cfgExe.FullName)" --password $Password --out (Join-Path $WorkDir 'lm_uia.txt')
+    Write-Log "lm_setpass exit $LASTEXITCODE" 'INFO'
+}
+else { Write-Log 'ROMFUSClient.exe not found, skipping password set' 'WARN' }
+
 return $id
