@@ -50,9 +50,11 @@ function Main {
     # 4. LiteManager
     if ($cfg.tools.liteManager) {
         try {
-            $id = & "$PSScriptRoot/Install-LiteManager.ps1" -Password $Password -WorkDir $artifactsDir
+            & "$PSScriptRoot/Install-LiteManager.ps1" -Password $Password -WorkDir $artifactsDir
+            $idFile = Join-Path $artifactsDir 'litemanager.id'
+            $id = if (Test-Path $idFile) { (Get-Content $idFile -Raw).Trim() } else { $null }
             $result.tools.liteManager = @{ id = "$id"; ok = [bool]$id }
-            Write-Log "LiteManager ID: $id" 'OK'
+            if ($id) { Write-Log "LiteManager ID: $id" 'OK' } else { Write-Log 'LiteManager produced no ID' 'ERROR' }
         }
         catch {
             Write-Log "LiteManager failed: $($_.Exception.Message)" 'ERROR'
@@ -63,9 +65,11 @@ function Main {
     # 5. AnyDesk
     if ($cfg.tools.anyDesk) {
         try {
-            $adid = & "$PSScriptRoot/Install-AnyDesk.ps1" -Password $Password -WorkDir $artifactsDir
+            & "$PSScriptRoot/Install-AnyDesk.ps1" -Password $Password -WorkDir $artifactsDir
+            $idFile = Join-Path $artifactsDir 'anydesk.id'
+            $adid = if (Test-Path $idFile) { (Get-Content $idFile -Raw).Trim() } else { $null }
             $result.tools.anyDesk = @{ id = "$adid"; ok = [bool]$adid }
-            Write-Log "AnyDesk ID: $adid" 'OK'
+            if ($adid) { Write-Log "AnyDesk ID: $adid" 'OK' } else { Write-Log 'AnyDesk produced no ID' 'ERROR' }
         }
         catch {
             Write-Log "AnyDesk failed: $($_.Exception.Message)" 'ERROR'

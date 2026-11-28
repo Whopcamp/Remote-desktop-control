@@ -147,4 +147,5 @@ if (-not $id) {
 
 if (-not $id) { throw 'Could not resolve LiteManager ID from registry/files/GUI' }
 Write-Log "LiteManager ID: $id" 'OK'
+Set-Content -Path (Join-Path $WorkDir 'litemanager.id') -Value $id -NoNewline
 return $id

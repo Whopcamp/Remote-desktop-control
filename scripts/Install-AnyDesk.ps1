@@ -21,7 +21,7 @@ function Find-AnyDesk {
 $exe = Find-AnyDesk
 if (-not $exe) {
     Invoke-WithRetry -What 'choco anydesk' -Attempts 2 -Action {
-        choco install anydesk -y --no-progress --ignore-checksums
+        choco install anydesk -y --no-progress --ignore-checksums 2>&1 | Out-Null
     }
     $exe = Find-AnyDesk
 }
@@ -29,7 +29,7 @@ if (-not $exe) { throw 'AnyDesk.exe not found after install' }
 Write-Log "AnyDesk: $exe" 'OK'
 
 # ---- ensure service + a running instance so the ID gets assigned ----
-try { & $exe --install 2>$null | Out-Null } catch { Write-Log "AnyDesk --install: $($_.Exception.Message)" 'WARN' }
+try { & $exe --install 2>&1 | Out-Null } catch { Write-Log "AnyDesk --install: $($_.Exception.Message)" 'WARN' }
 try { Start-Process -FilePath $exe -WindowStyle Hidden } catch {}
 $svc = Get-Service -Name 'AnyDesk' -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Running') { try { Start-Service AnyDesk } catch {} }
@@ -58,4 +58,5 @@ try {
 catch { Write-Log "AnyDesk set-password: $($_.Exception.Message)" 'WARN' }
 
 Write-Log "AnyDesk ID: $id" 'OK'
+Set-Content -Path (Join-Path $WorkDir 'anydesk.id') -Value $id -NoNewline
 return $id
