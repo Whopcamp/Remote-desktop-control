@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Open the LiteManager server settings and set the access password.
+"""Set the LiteManager server access password via its tray menu.
 
-Clicks "Settings for server", dumps the settings dialog's control tree,
-screenshots it, then tries to fill the password fields and apply.
-Always dumps/screenshots even on failure so the next pass is deterministic.
+ROMServer /config shows the server tray menu. We click "Security", which opens
+the security settings where the access password lives. Dumps + screenshots
+every step so the run is debuggable.
 """
 import argparse
 import os
@@ -19,7 +19,7 @@ def log(msg):
     print(f"[lm-pass] {msg}", flush=True)
 
 
-def all_windows():
+def wins():
     try:
         return list(Desktop(backend="uia").windows())
     except Exception:
@@ -29,23 +29,23 @@ def all_windows():
 def dump_tree(win, path):
     lines = []
 
-    def walk(ctrl, depth=0):
-        if depth > 11:
+    def walk(c, d=0):
+        if d > 11:
             return
         try:
-            kids = ctrl.children()
+            kids = c.children()
         except Exception:
             return
         for ch in kids:
             try:
                 lines.append(
-                    "  " * depth
+                    "  " * d
                     + f"{ch.element_info.control_type} | name={ch.window_text()!r} "
                     + f"| auto={ch.automation_id()!r} | class={ch.class_name()!r}"
                 )
             except Exception:
-                lines.append("  " * depth + "?")
-            walk(ch, depth + 1)
+                lines.append("  " * d + "?")
+            walk(ch, d + 1)
 
     walk(win)
     try:
@@ -56,23 +56,51 @@ def dump_tree(win, path):
         log(f"dump fail {exc}")
 
 
-def find_named(win, keywords):
-    for c in win.descendants():
-        try:
-            n = (c.window_text() or "").lower()
-        except Exception:
-            continue
-        if any(k in n for k in keywords):
-            return c
-    return None
-
-
 def shot(path):
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         pyautogui.screenshot(path)
+        log(f"shot {path}")
     except Exception as exc:  # noqa: BLE001
         log(f"shot fail {exc}")
+
+
+def click_scaled(x, y):
+    w, h = pyautogui.size()
+    pyautogui.click(int(x * w / 1024), int(y * h / 768), duration=0.25)
+
+
+def fill_password(win, password):
+    filled = 0
+    for c in win.descendants():
+        try:
+            ct = c.element_info.control_type
+            cls = (c.class_name() or "").lower()
+        except Exception:
+            continue
+        if ct == "Edit" or "edit" in cls:
+            try:
+                c.set_focus()
+                c.type_keys(password, with_spaces=True)
+                filled += 1
+            except Exception:
+                continue
+            if filled >= 2:
+                break
+    return filled
+
+
+def click_ok(win):
+    for label in ["OK", "Apply", "Save", "&OK", "&Apply"]:
+        try:
+            b = win.child_window(title=label, control_type="Button")
+            if b.exists(timeout=0.4):
+                b.click_input()
+                log(f"applied via {label}")
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def main():
@@ -85,98 +113,52 @@ def main():
     shots = a.shots or (os.path.dirname(a.out) or ".")
     os.makedirs(shots, exist_ok=True)
 
-    proc = subprocess.Popen([a.exe, "/config"])
-    time.sleep(5)
+    subprocess.Popen([a.exe, "/config"])
+    time.sleep(4)
+    shot(os.path.join(shots, "lm_menu.png"))
 
-    win = None
-    for w in all_windows():
-        try:
-            if w.process_id() == proc.pid:
-                win = w
-                break
-        except Exception:
-            continue
-    if win is None:
-        for w in all_windows():
-            if find_named(w, ["settings for server"]):
-                win = w
-                break
-    if win is None:
-        log("server window not found")
-        shot(os.path.join(shots, "lm_no_window.png"))
-        return 2
+    # "Security" is the 2nd item in the tray menu (menu is ~centered, 1024x768 ref).
+    click_scaled(430, 399)
+    time.sleep(3)
+    shot(os.path.join(shots, "lm_security.png"))
 
-    dump_tree(win, a.out)
-
-    btn = find_named(win, ["settings for server"])
-    if btn:
-        try:
-            btn.click_input()
-            log("clicked Settings for server")
-            time.sleep(3)
-        except Exception as exc:  # noqa: BLE001
-            log(f"click settings fail: {exc}")
-
-    # locate the settings dialog (new window)
+    # find the security dialog: any window from our process that is not the menu
     dlg = None
-    for w in all_windows():
+    for w in wins():
         try:
-            if w == win:
-                continue
             t = (w.window_text() or "").lower()
-            if t and ("setting" in t or "server" in t or "option" in t):
+            if any(k in t for k in ["security", "litemanager", "setting", "password", "access"]):
                 dlg = w
         except Exception:
             continue
     if dlg is None:
-        log("settings dialog not found")
-        shot(os.path.join(shots, "lm_no_dialog.png"))
-        return 3
-
-    log(f"settings dialog: {dlg.window_text()!r}")
-    dump_tree(dlg, a.out.replace(".txt", "_dlg.txt"))
-    shot(os.path.join(shots, "lm_settings.png"))
-
-    tab = find_named(dlg, ["security", "password", "access", "users", "auth"])
-    if tab:
-        try:
-            tab.click_input()
-            log("clicked security/password tab")
-            time.sleep(1)
-            shot(os.path.join(shots, "lm_settings_tab.png"))
-        except Exception:  # noqa: BLE001
-            pass
-
-    filled = 0
-    for c in dlg.descendants():
-        try:
-            ct = c.element_info.control_type
-            cls = (c.class_name() or "").lower()
-        except Exception:
-            continue
-        if ct == "Edit" or "edit" in cls:
+        # fallback: click the first menu item "Settings for server", then Security
+        click_scaled(430, 371)
+        time.sleep(2)
+        click_scaled(430, 399)
+        time.sleep(3)
+        shot(os.path.join(shots, "lm_security2.png"))
+        for w in wins():
             try:
-                c.set_focus()
-                c.type_keys(a.password, with_spaces=True)
-                filled += 1
-                time.sleep(0.2)
+                if "security" in (w.window_text() or "").lower():
+                    dlg = w
             except Exception:
                 continue
-            if filled >= 2:
-                break
 
+    if dlg is None:
+        log("security dialog not found")
+        dump_tree(wins()[-1] if wins() else None, a.out) if False else None
+        return 2
+
+    log(f"dialog: {dlg.window_text()!r}")
+    dump_tree(dlg, a.out)
+    shot(os.path.join(shots, "lm_security_dlg.png"))
+
+    filled = fill_password(dlg, a.password)
     log(f"filled {filled} edit(s)")
-    for label in ["OK", "Apply", "Save", "&OK", "&Apply"]:
-        try:
-            b = dlg.child_window(title=label, control_type="Button")
-            if b.exists(timeout=0.4):
-                b.click_input()
-                log(f"applied via {label}")
-                break
-        except Exception:
-            continue
-
-    shot(os.path.join(shots, "lm_settings_after.png"))
+    click_ok(dlg)
+    time.sleep(1)
+    shot(os.path.join(shots, "lm_security_after.png"))
     return 0 if filled else 4
 
 
