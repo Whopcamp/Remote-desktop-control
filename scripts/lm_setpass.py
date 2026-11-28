@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Open LiteManager server settings and set the remote-access password.
+"""Open the LiteManager server settings and set the access password.
 
-Also dumps the UIA control tree so the exact control names are known for
-follow-up runs. Best-effort: exits non-zero if it can't find a usable field,
-but never blocks the pipeline.
+Clicks "Settings for server", dumps the settings dialog's control tree,
+screenshots it, then tries to fill the password fields and apply.
+Always dumps/screenshots even on failure so the next pass is deterministic.
 """
 import argparse
 import os
@@ -19,17 +19,24 @@ def log(msg):
     print(f"[lm-pass] {msg}", flush=True)
 
 
+def all_windows():
+    try:
+        return list(Desktop(backend="uia").windows())
+    except Exception:
+        return []
+
+
 def dump_tree(win, path):
     lines = []
 
     def walk(ctrl, depth=0):
-        if depth > 9:
+        if depth > 11:
             return
         try:
-            children = ctrl.children()
+            kids = ctrl.children()
         except Exception:
             return
-        for ch in children:
+        for ch in kids:
             try:
                 lines.append(
                     "  " * depth
@@ -44,42 +51,28 @@ def dump_tree(win, path):
     try:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines))
-        log(f"UIA dump -> {path} ({len(lines)} nodes)")
+        log(f"dump {len(lines)} -> {path}")
     except Exception as exc:  # noqa: BLE001
-        log(f"dump failed: {exc}")
+        log(f"dump fail {exc}")
 
 
-def find_settings_window(timeout=60):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+def find_named(win, keywords):
+    for c in win.descendants():
         try:
-            for w in Desktop(backend="uia").windows():
-                try:
-                    t = w.window_text().lower()
-                    if t and ("litemanager" in t or "lm server" in t or "settings" in t):
-                        return w
-                except Exception:
-                    continue
+            n = (c.window_text() or "").lower()
         except Exception:
-            pass
-        time.sleep(1)
+            continue
+        if any(k in n for k in keywords):
+            return c
     return None
 
 
-def click_labels(win, labels):
-    for b in win.descendants(control_type="Button"):
-        try:
-            name = b.window_text().lower()
-        except Exception:
-            continue
-        if any(lbl in name for lbl in labels):
-            try:
-                b.click_input()
-                log(f"clicked {name!r}")
-                return True
-            except Exception:
-                continue
-    return False
+def shot(path):
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        pyautogui.screenshot(path)
+    except Exception as exc:  # noqa: BLE001
+        log(f"shot fail {exc}")
 
 
 def main():
@@ -87,63 +80,104 @@ def main():
     ap.add_argument("--exe", required=True)
     ap.add_argument("--password", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--shots", default="")
     a = ap.parse_args()
+    shots = a.shots or (os.path.dirname(a.out) or ".")
+    os.makedirs(shots, exist_ok=True)
 
-    try:
-        subprocess.Popen([a.exe, "/config"])
-        log("launched settings")
-    except Exception as exc:  # noqa: BLE001
-        log(f"launch failed: {exc}")
-        return 1
+    proc = subprocess.Popen([a.exe, "/config"])
+    time.sleep(5)
 
-    win = find_settings_window()
-    if not win:
-        log("settings window not found")
+    win = None
+    for w in all_windows():
+        try:
+            if w.process_id() == proc.pid:
+                win = w
+                break
+        except Exception:
+            continue
+    if win is None:
+        for w in all_windows():
+            if find_named(w, ["settings for server"]):
+                win = w
+                break
+    if win is None:
+        log("server window not found")
+        shot(os.path.join(shots, "lm_no_window.png"))
         return 2
 
     dump_tree(win, a.out)
 
-    # Try to reveal the password fields (button wording varies by version).
-    click_labels(win, ["password", "set pass", "security", "access"])
-    time.sleep(1)
-
-    # Community: the security page uses two password edits; fill the first two.
-    filled = 0
-    try:
-        edits = [e for e in win.descendants(control_type="Edit")]
-    except Exception:
-        edits = []
-    for e in edits:
-        if filled >= 2:
-            break
+    btn = find_named(win, ["settings for server"])
+    if btn:
         try:
-            e.set_focus()
-            e.type_keys(a.password, with_spaces=True)
-            filled += 1
-            log("filled a password field")
+            btn.click_input()
+            log("clicked Settings for server")
+            time.sleep(3)
+        except Exception as exc:  # noqa: BLE001
+            log(f"click settings fail: {exc}")
+
+    # locate the settings dialog (new window)
+    dlg = None
+    for w in all_windows():
+        try:
+            if w == win:
+                continue
+            t = (w.window_text() or "").lower()
+            if t and ("setting" in t or "server" in t or "option" in t):
+                dlg = w
         except Exception:
             continue
-
-    if filled == 0:
-        log("no password field found")
+    if dlg is None:
+        log("settings dialog not found")
+        shot(os.path.join(shots, "lm_no_dialog.png"))
         return 3
 
-    for label in ["OK", "Apply", "Save", "&OK", "&Apply", "&Save"]:
+    log(f"settings dialog: {dlg.window_text()!r}")
+    dump_tree(dlg, a.out.replace(".txt", "_dlg.txt"))
+    shot(os.path.join(shots, "lm_settings.png"))
+
+    tab = find_named(dlg, ["security", "password", "access", "users", "auth"])
+    if tab:
         try:
-            b = win.child_window(title=label, control_type="Button")
-            if b.exists(timeout=0.5):
+            tab.click_input()
+            log("clicked security/password tab")
+            time.sleep(1)
+            shot(os.path.join(shots, "lm_settings_tab.png"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    filled = 0
+    for c in dlg.descendants():
+        try:
+            ct = c.element_info.control_type
+            cls = (c.class_name() or "").lower()
+        except Exception:
+            continue
+        if ct == "Edit" or "edit" in cls:
+            try:
+                c.set_focus()
+                c.type_keys(a.password, with_spaces=True)
+                filled += 1
+                time.sleep(0.2)
+            except Exception:
+                continue
+            if filled >= 2:
+                break
+
+    log(f"filled {filled} edit(s)")
+    for label in ["OK", "Apply", "Save", "&OK", "&Apply"]:
+        try:
+            b = dlg.child_window(title=label, control_type="Button")
+            if b.exists(timeout=0.4):
                 b.click_input()
-                log(f"saved via {label}")
+                log(f"applied via {label}")
                 break
         except Exception:
             continue
 
-    try:
-        pyautogui.screenshot(os.path.join(os.path.dirname(a.out), "lm_setpass.png"))
-    except Exception:
-        pass
-
-    return 0
+    shot(os.path.join(shots, "lm_settings_after.png"))
+    return 0 if filled else 4
 
 
 if __name__ == "__main__":

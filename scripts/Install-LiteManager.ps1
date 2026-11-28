@@ -164,7 +164,7 @@ try { reg export 'HKLM\SOFTWARE\WOW6432Node\LiteManager' (Join-Path $WorkDir 'lm
 try { reg export 'HKLM\SOFTWARE\LiteManager' (Join-Path $WorkDir 'lm_registry64.txt') /y 2>$null | Out-Null } catch {}
 $cfgExe = Get-ChildItem -Path $installDir -Recurse -Filter 'ROMServer.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($cfgExe) {
-    python "$PSScriptRoot/lm_setpass.py" --exe "$($cfgExe.FullName)" --password $Password --out (Join-Path $WorkDir 'lm_uia.txt')
+    python "$PSScriptRoot/lm_setpass.py" --exe "$($cfgExe.FullName)" --password $Password --out (Join-Path $WorkDir 'lm_uia.txt') --shots $WorkDir
     Write-Log "lm_setpass exit $LASTEXITCODE" 'INFO'
 }
 else { Write-Log 'ROMServer.exe not found, skipping password set' 'WARN' }
