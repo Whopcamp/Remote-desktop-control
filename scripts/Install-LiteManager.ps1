@@ -40,26 +40,36 @@ $msi = Get-ChildItem -Path $dest -Recurse -Filter '*.msi' | Sort-Object Name | S
 if (-not $msi) { throw "No MSI found after extracting $zip" }
 Write-Log "Extracted MSI: $($msi.FullName)" 'OK'
 
-# ---- 3. silent install ----
+# ---- 3. install ----
 $installDir = $null
-$silentOk = $false
-try {
-    $p = Start-Process msiexec -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart') -Wait -PassThru
-    if ($p.ExitCode -in 0, 3010) { $silentOk = $true; Write-Log 'MSI silent install succeeded' 'OK' }
-    else { Write-Log "MSI silent install exit $($p.ExitCode)" 'WARN' }
+$installMode = 'silent'
+if ($cfg.PSObject.Properties.Name -contains 'liteManagerInstallMode') { $installMode = $cfg.liteManagerInstallMode }
+if ($installMode -eq 'gui') {
+    Write-Log 'Installing LiteManager via GUI wizard (sets password)' 'INFO'
+    python "$PSScriptRoot/lm_install_gui.py" --msi "$($msi.FullName)" --password $Password --shots (Join-Path $WorkDir 'screenshots')
+    Write-Log "lm_install_gui exit $LASTEXITCODE" 'INFO'
+    Start-Sleep -Seconds 3
 }
-catch { Write-Log "MSI silent install threw: $($_.Exception.Message)" 'WARN' }
+else {
+    $silentOk = $false
+    try {
+        $p = Start-Process msiexec -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart') -Wait -PassThru
+        if ($p.ExitCode -in 0, 3010) { $silentOk = $true; Write-Log 'MSI silent install succeeded' 'OK' }
+        else { Write-Log "MSI silent install exit $($p.ExitCode)" 'WARN' }
+    }
+    catch { Write-Log "MSI silent install threw: $($_.Exception.Message)" 'WARN' }
 
-# ---- 4. GUI fallback (bounded, window-aware, screenshots on failure) ----
-if (-not $silentOk) {
-    Write-Log 'Falling back to GUI installer automation' 'WARN'
-    $args = @("$PSScriptRoot/gui_setup.py", 'litemanager',
-        '--msi', $msi.FullName,
-        '--password', $Password,
-        '--out', (Join-Path $WorkDir 'lm_id.txt'),
-        '--shots', (Join-Path $WorkDir 'screenshots'))
-    python @args
-    if ($LASTEXITCODE -ne 0) { Write-Log "gui_setup exited $LASTEXITCODE" 'WARN' }
+    # ---- 4. GUI fallback (bounded, window-aware, screenshots on failure) ----
+    if (-not $silentOk) {
+        Write-Log 'Falling back to GUI installer automation' 'WARN'
+        $args = @("$PSScriptRoot/gui_setup.py", 'litemanager',
+            '--msi', $msi.FullName,
+            '--password', $Password,
+            '--out', (Join-Path $WorkDir 'lm_id.txt'),
+            '--shots', (Join-Path $WorkDir 'screenshots'))
+        python @args
+        if ($LASTEXITCODE -ne 0) { Write-Log "gui_setup exited $LASTEXITCODE" 'WARN' }
+    }
 }
 
 # ---- 5. resolve install dir ----
