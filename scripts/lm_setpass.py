@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Set the LiteManager server access password via its tray menu.
+"""Set the LiteManager access password through the server settings UI.
 
-ROMServer /config shows the server tray menu. We click "Security", which opens
-the security settings where the access password lives. Dumps + screenshots
-every step so the run is debuggable.
+Flow: ROMServer /config shows the tray menu. Click item 1 "Settings for server"
+to open the tabbed settings dialog, switch to the "Security" tab, fill the
+password fields, apply. Dumps the real dialog tree + screenshots at each step.
 """
 import argparse
 import os
@@ -15,8 +15,8 @@ import pyautogui
 from pywinauto import Desktop
 
 
-def log(msg):
-    print(f"[lm-pass] {msg}", flush=True)
+def log(m):
+    print(f"[lm-pass] {m}", flush=True)
 
 
 def wins():
@@ -26,7 +26,7 @@ def wins():
         return []
 
 
-def dump_tree(win, path):
+def dump(win, path):
     lines = []
 
     def walk(c, d=0):
@@ -70,7 +70,32 @@ def click_scaled(x, y):
     pyautogui.click(int(x * w / 1024), int(y * h / 768), duration=0.25)
 
 
-def fill_password(win, password):
+def find_named(win, keys):
+    for c in win.descendants():
+        try:
+            n = (c.window_text() or "").lower()
+        except Exception:
+            continue
+        if any(k in n for k in keys):
+            return c
+    return None
+
+
+def find_settings_dialog(menu_title):
+    best = None
+    for w in wins():
+        try:
+            t = (w.window_text() or "").lower()
+            if not t or t == (menu_title or "").lower():
+                continue
+            if "setting" in t or "option" in t or "litemanager" in t:
+                best = w
+        except Exception:
+            continue
+    return best
+
+
+def fill_and_ok(win, password):
     filled = 0
     for c in win.descendants():
         try:
@@ -87,20 +112,17 @@ def fill_password(win, password):
                 continue
             if filled >= 2:
                 break
-    return filled
-
-
-def click_ok(win):
+    log(f"filled {filled} edit(s)")
     for label in ["OK", "Apply", "Save", "&OK", "&Apply"]:
         try:
             b = win.child_window(title=label, control_type="Button")
             if b.exists(timeout=0.4):
                 b.click_input()
                 log(f"applied via {label}")
-                return True
+                break
         except Exception:
             continue
-    return False
+    return filled
 
 
 def main():
@@ -114,51 +136,55 @@ def main():
     os.makedirs(shots, exist_ok=True)
 
     subprocess.Popen([a.exe, "/config"])
-    time.sleep(4)
+    time.sleep(5)
     shot(os.path.join(shots, "lm_menu.png"))
 
-    # "Security" is the 2nd item in the tray menu (menu is ~centered, 1024x768 ref).
-    click_scaled(430, 399)
-    time.sleep(3)
-    shot(os.path.join(shots, "lm_security.png"))
-
-    # find the security dialog: any window from our process that is not the menu
-    dlg = None
+    menu_title = None
     for w in wins():
         try:
-            t = (w.window_text() or "").lower()
-            if any(k in t for k in ["security", "litemanager", "setting", "password", "access"]):
-                dlg = w
+            if "litemanager server" in (w.window_text() or "").lower():
+                menu_title = w.window_text()
+                break
         except Exception:
             continue
+
+    # item 1 = "Settings for server" (opens the tabbed settings)
+    click_scaled(430, 371)
+    time.sleep(4)
+    shot(os.path.join(shots, "lm_settings_open.png"))
+
+    dlg = find_settings_dialog(menu_title)
     if dlg is None:
-        # fallback: click the first menu item "Settings for server", then Security
-        click_scaled(430, 371)
-        time.sleep(2)
-        click_scaled(430, 399)
-        time.sleep(3)
-        shot(os.path.join(shots, "lm_security2.png"))
-        for w in wins():
-            try:
-                if "security" in (w.window_text() or "").lower():
-                    dlg = w
-            except Exception:
-                continue
+        log("settings dialog not found after item1; trying keyboard")
+        pyautogui.press("down")
+        pyautogui.press("enter")
+        time.sleep(4)
+        shot(os.path.join(shots, "lm_settings_open2.png"))
+        dlg = find_settings_dialog(menu_title)
 
     if dlg is None:
-        log("security dialog not found")
-        dump_tree(wins()[-1] if wins() else None, a.out) if False else None
+        log("no settings dialog")
         return 2
 
     log(f"dialog: {dlg.window_text()!r}")
-    dump_tree(dlg, a.out)
-    shot(os.path.join(shots, "lm_security_dlg.png"))
+    dump(dlg, a.out)
+    shot(os.path.join(shots, "lm_settings_dlg.png"))
 
-    filled = fill_password(dlg, a.password)
-    log(f"filled {filled} edit(s)")
-    click_ok(dlg)
+    # switch to Security tab if present
+    tab = find_named(dlg, ["security", "password", "access", "auth"])
+    if tab:
+        try:
+            tab.click_input()
+            log("clicked security tab")
+            time.sleep(1)
+            shot(os.path.join(shots, "lm_security_tab.png"))
+            dump(dlg, a.out.replace(".txt", "_sec.txt"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    filled = fill_and_ok(dlg, a.password)
     time.sleep(1)
-    shot(os.path.join(shots, "lm_security_after.png"))
+    shot(os.path.join(shots, "lm_settings_after.png"))
     return 0 if filled else 4
 
 
