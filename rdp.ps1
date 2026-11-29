@@ -24,7 +24,22 @@ function Info([string]$line) {
 Write-Host '[rdp] enabling Remote Desktop'
 Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
 Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
+Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name PortNumber -Value 3389 -ErrorAction SilentlyContinue
 Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+
+# fDenyTSConnections=0 isn't enough on a fresh runner — bring the listener up and verify.
+Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContinue
+Start-Service -Name TermService -ErrorAction SilentlyContinue
+try { Restart-Service -Name TermService -Force -ErrorAction SilentlyContinue } catch {}
+Start-Service -Name UmRdpService -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+$listening = $false
+for ($i = 0; $i -lt 15 -and -not $listening; $i++) {
+    if (Get-NetTCPConnection -LocalPort 3389 -State Listen -ErrorAction SilentlyContinue) { $listening = $true }
+    else { Start-Sleep -Seconds 1 }
+}
+Info "RDP listener on 3389: $listening"
+if (-not $listening) { throw 'RDP is not listening on 3389' }
 
 Write-Host "[rdp] creating user $User"
 net user $User $Pass /add 2>$null | Out-Null
