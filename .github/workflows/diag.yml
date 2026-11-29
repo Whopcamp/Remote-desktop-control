@@ -1,0 +1,43 @@
+name: diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  d:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - shell: pwsh
+        run: |
+          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
+          Set-Service TermService -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service TermService -ErrorAction SilentlyContinue
+          try { Restart-Service TermService -Force -ErrorAction SilentlyContinue } catch {}
+          Start-Sleep -Seconds 4
+          '=== services ==='
+          Get-Service TermService,UmRdpService -ErrorAction SilentlyContinue | Format-Table Name,Status,StartType -AutoSize | Out-String
+          '=== port 3389 sockets ==='
+          Get-NetTCPConnection -LocalPort 3389 -ErrorAction SilentlyContinue | Format-Table LocalAddress,LocalPort,State,OwningProcess -AutoSize | Out-String
+          netstat -ano | findstr :3389
+          '=== local handshake 127.0.0.1 ==='
+          try {
+            $c = New-Object Net.Sockets.TcpClient
+            $c.Connect('127.0.0.1', 3389)
+            $s = $c.GetStream(); $s.ReadTimeout = 3000
+            $b = New-Object byte[] 16
+            $n = $s.Read($b, 0, 16)
+            'read ' + $n + ' bytes: ' + (($b[0..([Math]::Max(0,$n-1))] | ForEach-Object { $_.ToString('X2') }) -join ' ')
+            $c.Close()
+          } catch { 'connect err: ' + $_.Exception.Message }
+          '=== local handshake ::1 ==='
+          try {
+            $c = New-Object Net.Sockets.TcpClient([System.Net.Sockets.AddressFamily]::InterNetworkV6)
+            $c.Connect('::1', 3389)
+            $s = $c.GetStream(); $s.ReadTimeout = 3000
+            $b = New-Object byte[] 16
+            $n = $s.Read($b, 0, 16)
+            'read ' + $n + ' bytes: ' + (($b[0..([Math]::Max(0,$n-1))] | ForEach-Object { $_.ToString('X2') }) -join ' ')
+            $c.Close()
+          } catch { 'connect6 err: ' + $_.Exception.Message }
