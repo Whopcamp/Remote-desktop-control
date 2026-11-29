@@ -1,6 +1,6 @@
 {
   "tools": {
-    "liteManager": true,
+    "liteManager": false,
     "anyDesk": true
   },
   "password": "",
