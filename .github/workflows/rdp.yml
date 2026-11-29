@@ -15,39 +15,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 360
     env:
-      RDP_USER: rdpuser
-      RDP_PASS: "Rd-Matrix!2026"
-      BORE_PORT: "46531"
+      RDP_PASS: "Rd-Whop!2026"
+      TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      TS_HOSTNAME: "whop-rdp"
     steps:
-      - name: Enable RDP + user
+      - uses: actions/checkout@v4
+      - name: Start RDP
         shell: pwsh
-        run: |
-          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
-          Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 0
-          Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
-          net user $env:RDP_USER $env:RDP_PASS /add 2>$null
-          net localgroup Administrators $env:RDP_USER /add 2>$null
-          net localgroup 'Remote Desktop Users' $env:RDP_USER /add 2>$null
-          "## RDP" | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          "host=bore.pub:$($env:BORE_PORT) user=$($env:RDP_USER) pass=$($env:RDP_PASS)" | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          Write-Host "RDP enabled. bore.pub:$($env:BORE_PORT) user=$($env:RDP_USER)"
-
-      - name: bore tunnel + keepalive
-        shell: pwsh
-        run: |
-          $zip = "$env:RUNNER_TEMP\bore.zip"
-          Invoke-WebRequest 'https://github.com/ekzhang/bore/releases/download/v0.5.3/bore-v0.5.3-x86_64-pc-windows-msvc.zip' -OutFile $zip
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\bore" -Force
-          $exe = (Get-ChildItem "$env:RUNNER_TEMP\bore" -Recurse -Filter bore.exe | Select-Object -First 1).FullName
-          $out = "$env:RUNNER_TEMP\bore.out"; $err = "$env:RUNNER_TEMP\bore.err"
-          $p = Start-Process -FilePath $exe -ArgumentList @('local','3389','--to','bore.pub','--port',$env:BORE_PORT) -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-          Start-Sleep -Seconds 6
-          Get-Content $out -ErrorAction SilentlyContinue
-          Get-Content $err -ErrorAction SilentlyContinue
-          if ($p.HasExited) { throw "bore exited: $(Get-Content $err -ErrorAction SilentlyContinue -Raw)" }
-          powercfg /change standby-timeout-ac 0 2>$null
-          powercfg /change monitor-timeout-ac 0 2>$null
-          while ($true) {
-            if ($p.HasExited) { throw "bore died: $(Get-Content $err -Raw)" }
-            Start-Sleep -Seconds 60
-          }
+        run: ./rdp.ps1
